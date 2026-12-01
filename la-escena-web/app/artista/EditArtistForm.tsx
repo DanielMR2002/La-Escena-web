@@ -238,7 +238,7 @@ export default function EditArtistForm({
         setPruebaUploadStage('uploading')
         await new Promise<void>((resolve, reject) => {
           const upload = new tus.Upload(file, {
-            endpoint: uploadURL,
+            uploadUrl: uploadURL,
             retryDelays: [0, 3000, 5000, 10000],
             chunkSize: 50 * 1024 * 1024,
             metadata: { filename: file.name, filetype: file.type },
