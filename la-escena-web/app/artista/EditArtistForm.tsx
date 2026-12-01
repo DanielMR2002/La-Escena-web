@@ -188,6 +188,9 @@ export default function EditArtistForm({
   const [pruebaUploadError, setPruebaUploadError] = useState<string | null>(null)
   const [deletingPruebaKey, setDeletingPruebaKey] = useState<string | null>(null)
   const [pendingDeleteKeys, setPendingDeleteKeys] = useState<Set<string>>(new Set())
+  const [pruebaMode, setPruebaMode] = useState<'file' | 'url'>('file')
+  const [pruebaUrl, setPruebaUrl] = useState("")
+  const [pruebaUrlTitle, setPruebaUrlTitle] = useState("")
   const pruebasAprobadas: PruebaItem[] = initialData?.pruebasTrabajoAprobadas ?? []
 
   async function handleRequestDeletePrueba(pruebaKey: string) {
@@ -672,7 +675,7 @@ export default function EditArtistForm({
             </div>
           </div>
 
-          {esCoreografODirector && (
+          {(esCoreografODirector || isAdmin) && (
             <div className="bg-amber-950 border border-amber-800 rounded-xl p-4">
               <label className="text-xs font-semibold text-amber-200 uppercase tracking-wide mb-2 block">
                 Pruebas de trabajo
@@ -682,37 +685,95 @@ export default function EditArtistForm({
                 Imágenes: jpg, png, webp · Máx. 100 MB · Videos: mp4, mov, avi, webm · Máx. 2 GB
               </p>
 
-              {pruebaUploading ? (
-                <div className="space-y-2 mt-1">
-                  <div className="flex items-center gap-2 text-xs text-amber-300">
-                    <svg className="animate-spin h-3 w-3 shrink-0" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
-                      <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"/>
-                      <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8z"/>
-                    </svg>
-                    <span>
-                      {pruebaUploadStage === 'preparing' && "Preparando subida..."}
-                      {pruebaUploadStage === 'uploading' && `Subiendo... ${pruebaUploadProgress}%`}
-                    </span>
-                  </div>
-                  {pruebaUploadStage === 'uploading' && (
-                    <div className="w-full bg-amber-950 rounded-full h-1.5">
-                      <div
-                        className="bg-amber-400 h-1.5 rounded-full transition-all duration-300"
-                        style={{ width: `${pruebaUploadProgress}%` }}
-                      />
+              {/* Tabs: Subir archivo / Por enlace */}
+              <div className="flex gap-2 mb-3 border-b border-amber-800 pb-2">
+                <button
+                  type="button"
+                  onClick={() => setPruebaMode('file')}
+                  className={`text-xs font-medium px-3 py-1 rounded transition-colors ${pruebaMode === 'file' ? 'bg-amber-700 text-amber-100' : 'text-amber-400 hover:text-amber-200'}`}
+                >
+                  Subir archivo
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPruebaMode('url')}
+                  className={`text-xs font-medium px-3 py-1 rounded transition-colors ${pruebaMode === 'url' ? 'bg-amber-700 text-amber-100' : 'text-amber-400 hover:text-amber-200'}`}
+                >
+                  Por enlace
+                </button>
+              </div>
+
+              {pruebaMode === 'file' ? (
+                <>
+                  {pruebaUploading ? (
+                    <div className="space-y-2 mt-1">
+                      <div className="flex items-center gap-2 text-xs text-amber-300">
+                        <svg className="animate-spin h-3 w-3 shrink-0" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+                          <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"/>
+                          <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8z"/>
+                        </svg>
+                        <span>
+                          {pruebaUploadStage === 'preparing' && "Preparando subida..."}
+                          {pruebaUploadStage === 'uploading' && `Subiendo... ${pruebaUploadProgress}%`}
+                        </span>
+                      </div>
+                      {pruebaUploadStage === 'uploading' && (
+                        <div className="w-full bg-amber-950 rounded-full h-1.5">
+                          <div
+                            className="bg-amber-400 h-1.5 rounded-full transition-all duration-300"
+                            style={{ width: `${pruebaUploadProgress}%` }}
+                          />
+                        </div>
+                      )}
                     </div>
+                  ) : (
+                    <input
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/quicktime,video/x-msvideo,video/webm"
+                      onChange={handlePruebaUpload}
+                      className="text-sm text-zinc-300 file:mr-3 file:py-1 file:px-3 file:rounded-full file:border-0 file:text-xs file:font-semibold file:bg-amber-800 file:text-amber-100 hover:file:bg-amber-700"
+                    />
                   )}
-                </div>
+                  {pruebaUploadError && (
+                    <p className="mt-2 text-xs text-red-400">{pruebaUploadError}</p>
+                  )}
+                </>
               ) : (
-                <input
-                  type="file"
-                  accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/quicktime,video/x-msvideo,video/webm"
-                  onChange={handlePruebaUpload}
-                  className="text-sm text-zinc-300 file:mr-3 file:py-1 file:px-3 file:rounded-full file:border-0 file:text-xs file:font-semibold file:bg-amber-800 file:text-amber-100 hover:file:bg-amber-700"
-                />
-              )}
-              {pruebaUploadError && (
-                <p className="mt-2 text-xs text-red-400">{pruebaUploadError}</p>
+                <div className="space-y-2">
+                  <input
+                    type="url"
+                    placeholder="https://www.youtube.com/watch?v=..."
+                    value={pruebaUrl}
+                    onChange={(e) => setPruebaUrl(e.target.value)}
+                    className="w-full px-3 py-2 bg-zinc-900 border border-amber-800 rounded-lg text-sm text-zinc-200 placeholder:text-zinc-500 focus:outline-none focus:border-amber-600"
+                  />
+                  <input
+                    type="text"
+                    placeholder="Título (opcional)"
+                    value={pruebaUrlTitle}
+                    onChange={(e) => setPruebaUrlTitle(e.target.value)}
+                    className="w-full px-3 py-2 bg-zinc-900 border border-amber-800 rounded-lg text-sm text-zinc-200 placeholder:text-zinc-500 focus:outline-none focus:border-amber-600"
+                  />
+                  <button
+                    type="button"
+                    disabled={!pruebaUrl.trim()}
+                    onClick={() => {
+                      const url = pruebaUrl.trim()
+                      if (!url) return
+                      setPruebasSubidas(prev => [...prev, {
+                        url,
+                        title: pruebaUrlTitle.trim() || url,
+                        fileType: "video/external",
+                      }])
+                      setPruebaUrl("")
+                      setPruebaUrlTitle("")
+                    }}
+                    className="px-4 py-1.5 text-xs font-semibold bg-amber-700 text-amber-100 rounded-lg hover:bg-amber-600 transition-colors disabled:opacity-40"
+                  >
+                    Agregar enlace
+                  </button>
+                  <p className="text-xs text-amber-400/70">YouTube, Vimeo u otro enlace de video</p>
+                </div>
               )}
 
               {pruebasSubidas.length > 0 && (

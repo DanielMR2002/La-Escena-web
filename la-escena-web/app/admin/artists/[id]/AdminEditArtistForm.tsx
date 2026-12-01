@@ -1,6 +1,7 @@
 "use client"
 
 import { upload } from "@vercel/blob/client"
+import * as tus from "tus-js-client"
 import { useState } from "react"
 import { useRouter } from "next/navigation"
 import { ARTIST_CATEGORIES, formatCategoryLabel } from "@/lib/artistCategories"
@@ -211,6 +212,13 @@ export default function AdminEditArtistForm({ sanityId, initialData, hasVideo }:
   const pruebasAprobadas: PruebaItem[] = initialData.pruebasTrabajoAprobadas ?? []
   const [deletingPruebaKey, setDeletingPruebaKey] = useState<string | null>(null)
   const [deletedPruebaKeys, setDeletedPruebaKeys] = useState<Set<string>>(new Set())
+  const [pruebaMode, setPruebaMode] = useState<'file' | 'url'>('file')
+  const [pruebaUrl, setPruebaUrl] = useState("")
+  const [pruebaUrlTitle, setPruebaUrlTitle] = useState("")
+  const [fileUploading, setFileUploading] = useState(false)
+  const [fileUploadProgress, setFileUploadProgress] = useState(0)
+  const [fileUploadStage, setFileUploadStage] = useState<'preparing' | 'uploading'>('preparing')
+  const [fileUploadError, setFileUploadError] = useState<string | null>(null)
 
   async function handlePruebaUpload(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0]
@@ -234,6 +242,66 @@ export default function AdminEditArtistForm({ sanityId, initialData, hasVideo }:
     }
     setPruebaUploading(false)
     e.target.value = ""
+  }
+
+  async function handleFileUpload(file: File) {
+    setFileUploadError(null)
+    setFileUploading(true)
+    setFileUploadProgress(0)
+    setFileUploadStage('preparing')
+    try {
+      const isVideo = file.type.startsWith("video")
+      let uploadedUrl = ""
+      let uploadedTitle = file.name
+
+      if (isVideo) {
+        // Get pre-created Cloudflare TUS upload URL
+        const res = await fetch("/api/cloudflare/create-upload", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name: file.name, size: file.size }),
+        })
+        if (!res.ok) throw new Error("Error al crear upload en Cloudflare")
+        const { uploadURL, uid } = await res.json()
+
+        await new Promise<void>((resolve, reject) => {
+          const upload = new tus.Upload(file, {
+            uploadUrl: uploadURL,
+            chunkSize: 50 * 1024 * 1024,
+            retryDelays: [0, 1000, 3000],
+            metadata: { filename: file.name, filetype: file.type },
+            onProgress: (bytesSent: number, bytesTotal: number) => {
+              setFileUploadStage('uploading')
+              setFileUploadProgress(Math.round((bytesSent / bytesTotal) * 100))
+            },
+            onSuccess: () => resolve(),
+            onError: (err: Error) => reject(err),
+          })
+          upload.start()
+        })
+        uploadedUrl = `https://watch.cloudflarestream.com/${uid}`
+      } else {
+        // Image — upload via blob API
+        const formData = new FormData()
+        formData.append("file", file)
+        formData.append("artistId", sanityId)
+        const res = await fetch("/api/artist/upload-prueba-image", { method: "POST", body: formData })
+        if (!res.ok) throw new Error("Error al subir imagen")
+        const data = await res.json()
+        uploadedUrl = data.url
+      }
+
+      setPruebasSubidas(prev => [...prev, {
+        url: uploadedUrl,
+        title: uploadedTitle,
+        fileType: file.type,
+      }])
+    } catch (err) {
+      setFileUploadError(err instanceof Error ? err.message : "Error al subir archivo")
+    } finally {
+      setFileUploading(false)
+      setFileUploadProgress(0)
+    }
   }
 
   function resetState() {
@@ -652,59 +720,119 @@ export default function AdminEditArtistForm({ sanityId, initialData, hasVideo }:
               </div>
             </div>
 
-            {/* Pruebas de trabajo — coreógrafo/director */}
-            {esCoreografODirector && (
-              <div className="mt-4 p-3 bg-amber-50 border border-amber-200 rounded-lg">
-                <h4 className="text-sm font-semibold text-zinc-700 mb-2">Pruebas de trabajo</h4>
-                <p className="text-xs text-zinc-500 mb-3">
-                  Sube pruebas de trabajo del artista. Se guardarán como pendientes hasta que las apruebes desde Sanity.
-                </p>
-                <input
-                  type="file"
-                  accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/quicktime,video/x-msvideo,video/webm"
-                  onChange={handlePruebaUpload}
-                  disabled={pruebaUploading}
-                  className="text-sm text-zinc-600 file:mr-3 file:py-1 file:px-3 file:rounded file:border-0 file:text-xs file:font-medium file:bg-zinc-100 file:text-zinc-700 hover:file:bg-zinc-200"
-                />
-                {pruebaUploading && <p className="mt-1.5 text-xs text-zinc-400">Subiendo...</p>}
-                {pruebaUploadError && <p className="mt-1.5 text-xs text-red-600">{pruebaUploadError}</p>}
+            {/* Pruebas de trabajo — siempre visible para admin */}
+            <div className="mt-4 p-3 bg-amber-50 border border-amber-200 rounded-lg">
+              <h4 className="text-sm font-semibold text-zinc-700 mb-2">Pruebas de trabajo</h4>
+              <p className="text-xs text-zinc-500 mb-3">
+                Sube pruebas de trabajo del artista (imágenes o videos). Se publican directamente en su perfil.
+              </p>
 
-                {pruebasSubidas.length > 0 && (
-                  <div className="mt-3 space-y-1">
-                    <p className="text-xs font-semibold text-zinc-600 mb-1">Pendientes de guardar:</p>
-                    {pruebasSubidas.map((p, i) => (
-                      <div key={i} className="flex items-center justify-between px-3 py-1.5 bg-white border border-zinc-200 rounded-lg text-xs">
-                        <span className="text-zinc-700">{p.title}</span>
-                        <button
-                          type="button"
-                          onClick={() => setPruebasSubidas((prev) => prev.filter((_, idx) => idx !== i))}
-                          className="text-red-500 hover:text-red-700 transition-colors"
-                        >
-                          × Quitar
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                )}
+              {/* Tabs: Subir archivo / Por enlace */}
+              <div className="flex gap-2 mb-3 border-b border-amber-200 pb-2">
+                <button type="button" onClick={() => setPruebaMode?.('file')}
+                  className={`text-xs font-medium px-3 py-1 rounded transition-colors ${pruebaMode === 'file' ? 'bg-amber-600 text-white' : 'text-zinc-500 hover:text-zinc-700'}`}>
+                  Subir archivo
+                </button>
+                <button type="button" onClick={() => setPruebaMode?.('url')}
+                  className={`text-xs font-medium px-3 py-1 rounded transition-colors ${pruebaMode === 'url' ? 'bg-amber-600 text-white' : 'text-zinc-500 hover:text-zinc-700'}`}>
+                  Por enlace
+                </button>
+              </div>
 
-                {pruebasAprobadas.length > 0 && (
-                  <div className="mt-3 space-y-1">
-                    <p className="text-xs font-semibold text-green-700 mb-1">✓ Aprobadas:</p>
+              {pruebaMode === 'file' ? (
+                <>
+                  {fileUploading ? (
+                    <div className="space-y-2">
+                      <p className="text-xs text-zinc-500">
+                        {fileUploadStage === 'preparing' && "Preparando subida..."}
+                        {fileUploadStage === 'uploading' && `Subiendo... ${fileUploadProgress}%`}
+                      </p>
+                      {fileUploadStage === 'uploading' && (
+                        <div className="w-full bg-zinc-200 rounded-full h-1.5">
+                          <div className="bg-amber-500 h-1.5 rounded-full transition-all duration-300" style={{ width: `${fileUploadProgress}%` }} />
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <input
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/quicktime,video/x-msvideo,video/webm"
+                      onChange={(e) => { const f = e.target.files?.[0]; if (f) handleFileUpload(f) }}
+                      className="text-sm text-zinc-600 file:mr-3 file:py-1 file:px-3 file:rounded file:border-0 file:text-xs file:font-medium file:bg-zinc-100 file:text-zinc-700 hover:file:bg-zinc-200"
+                    />
+                  )}
+                  {fileUploadError && <p className="mt-1.5 text-xs text-red-600">{fileUploadError}</p>}
+                </>
+              ) : (
+                <div className="space-y-2">
+                  <input type="url" placeholder="https://www.youtube.com/watch?v=..."
+                    value={pruebaUrl} onChange={(e) => setPruebaUrl(e.target.value)}
+                    className="w-full px-3 py-2 border border-zinc-200 rounded-lg text-sm focus:outline-none focus:border-amber-400" />
+                  <input type="text" placeholder="Título (opcional)"
+                    value={pruebaUrlTitle} onChange={(e) => setPruebaUrlTitle(e.target.value)}
+                    className="w-full px-3 py-2 border border-zinc-200 rounded-lg text-sm focus:outline-none focus:border-amber-400" />
+                  <button type="button" disabled={!pruebaUrl.trim()}
+                    onClick={() => {
+                      const url = pruebaUrl.trim()
+                      if (!url) return
+                      setPruebasSubidas(prev => [...prev, { url, title: pruebaUrlTitle.trim() || url, fileType: "video/external" }])
+                      setPruebaUrl("")
+                      setPruebaUrlTitle("")
+                    }}
+                    className="px-4 py-1.5 text-xs font-medium bg-amber-500 text-white rounded-lg hover:bg-amber-600 transition-colors disabled:opacity-40">
+                    Agregar enlace
+                  </button>
+                </div>
+              )}
+
+              {pruebasSubidas.length > 0 && (
+                <div className="mt-3 space-y-1">
+                  <p className="text-xs font-semibold text-zinc-600 mb-1">Pendientes de guardar:</p>
+                  {pruebasSubidas.map((p, i) => (
+                    <div key={i} className="flex items-center justify-between px-3 py-1.5 bg-white border border-zinc-200 rounded-lg text-xs">
+                      <span className="text-zinc-700 truncate flex-1">{p.title}</span>
+                      <button type="button"
+                        onClick={() => setPruebasSubidas((prev) => prev.filter((_, idx) => idx !== i))}
+                        className="text-red-500 hover:text-red-700 transition-colors ml-2">
+                        × Quitar
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {pruebasAprobadas.length > 0 && (
+                <div className="mt-4">
+                  <p className="text-xs font-semibold text-green-700 mb-2">✓ Publicadas en el perfil:</p>
+                  <div className="grid grid-cols-2 gap-2">
                     {pruebasAprobadas.map((p, i) => {
                       const key = p._key ?? String(i)
                       if (deletedPruebaKeys.has(key)) return null
+                      const isCFVideo = p.fileType?.startsWith("video") && p.url.includes("cloudflarestream.com")
+                      const cfUid = isCFVideo ? p.url.split("/").pop() : null
                       const isDeleting = deletingPruebaKey === key
                       return (
-                        <div key={key} className="flex items-center gap-2 bg-green-50 border border-green-200 rounded-lg px-3 py-1.5">
-                          <a href={p.url} target="_blank" rel="noopener noreferrer"
-                             className="flex-1 text-xs text-green-700 underline hover:text-green-900 truncate">
-                            {p.title || p.url}
+                        <div key={key} className="rounded-lg overflow-hidden border border-green-200 bg-white">
+                          <a href={isCFVideo ? `https://iframe.cloudflarestream.com/${cfUid}` : p.url}
+                            target="_blank" rel="noopener noreferrer" className="block">
+                            <div className="aspect-video relative bg-zinc-100">
+                              {isCFVideo ? (
+                                <img src={`https://videodelivery.net/${cfUid}/thumbnails/thumbnail.jpg?time=2s&height=200`}
+                                  alt={p.title ?? "Video"} className="w-full h-full object-cover" />
+                              ) : p.fileType?.startsWith("image") ? (
+                                <img src={p.url} alt={p.title ?? "Imagen"} className="w-full h-full object-cover" />
+                              ) : (
+                                <div className="w-full h-full flex items-center justify-center text-zinc-400 text-2xl">▶</div>
+                              )}
+                              <div className="absolute inset-0 bg-black/20 hover:bg-black/5 transition-colors flex items-center justify-center">
+                                {isCFVideo && <div className="w-7 h-7 rounded-full bg-red-600/80 flex items-center justify-center"><span className="text-white text-xs ml-0.5">▶</span></div>}
+                              </div>
+                            </div>
+                            {p.title && <p className="text-[10px] text-green-700 truncate px-2 py-0.5">{p.title}</p>}
                           </a>
-                          <button
-                            type="button"
-                            disabled={isDeleting}
+                          <button type="button" disabled={isDeleting}
                             onClick={async () => {
-                              if (!confirm("¿Eliminar esta prueba de trabajo directamente?")) return
+                              if (!confirm("¿Eliminar esta prueba directamente?")) return
                               setDeletingPruebaKey(key)
                               try {
                                 const res = await fetch("/api/admin/artists/prueba-trabajo/delete", {
@@ -714,23 +842,19 @@ export default function AdminEditArtistForm({ sanityId, initialData, hasVideo }:
                                 })
                                 if (!res.ok) throw new Error("Error")
                                 setDeletedPruebaKeys(prev => new Set([...prev, key]))
-                              } catch {
-                                alert("Error al eliminar")
-                              } finally {
-                                setDeletingPruebaKey(null)
-                              }
+                              } catch { alert("Error al eliminar") }
+                              finally { setDeletingPruebaKey(null) }
                             }}
-                            className="text-[10px] text-red-500 hover:text-red-700 disabled:opacity-40 shrink-0"
-                          >
-                            {isDeleting ? "..." : "✕"}
+                            className="w-full text-[10px] text-red-500 hover:text-red-700 hover:bg-red-50 transition-colors px-2 py-1 text-center disabled:opacity-40">
+                            {isDeleting ? "Eliminando..." : "✕ Eliminar"}
                           </button>
                         </div>
                       )
                     })}
                   </div>
-                )}
-              </div>
-            )}
+                </div>
+              )}
+            </div>
           </div>
 
           {/* Estilos Principales */}
